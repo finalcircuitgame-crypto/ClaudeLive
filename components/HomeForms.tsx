@@ -27,37 +27,44 @@ export default function HomeForms() {
 
   return (
     <div className="cards">
-      <div className="card">
-        <h2>Watch a channel</h2>
-        <p>Enter the channel name the streamer gave you.</p>
+      <section className="card">
+        <div className="card-icon" aria-hidden="true">↗</div>
+        <h2>Watch a stream</h2>
+        <p>Have a channel link? Enter its name and jump straight into the live room.</p>
         <input
           type="text"
+          aria-label="Channel name to watch"
           value={watchName}
           onChange={(e) => setWatchName(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && watch()}
-          placeholder="channel name"
+          placeholder="Enter a channel name"
           maxLength={24}
         />
-        <button className="btn" onClick={watch}>
-          Watch
+        <button className="btn" onClick={watch} disabled={!cleanName(watchName)}>
+          Watch channel <span aria-hidden="true">→</span>
         </button>
-      </div>
-      <div className="card">
-        <h2>Go live</h2>
-        <p>Pick a channel name, then share your screen or camera.</p>
+      </section>
+      <section className="card">
+        <div className="card-icon" aria-hidden="true">◉</div>
+        <h2>Start broadcasting</h2>
+        <p>Create your channel, choose your screen or camera, and share your stream with friends.</p>
         <input
           type="text"
+          aria-label="Your new channel name"
           value={hostName}
-          onChange={(e) => setHostName(e.target.value)}
+          onChange={(e) => {
+            setHostName(e.target.value);
+            if (err) setErr('');
+          }}
           onKeyDown={(e) => e.key === 'Enter' && host()}
-          placeholder="my-channel"
+          placeholder="Choose a channel name"
           maxLength={24}
         />
         <button className="btn" onClick={host}>
-          Start channel
+          Create live channel <span aria-hidden="true">→</span>
         </button>
-        <div className="err">{err}</div>
-      </div>
+        <div className="err" role="alert">{err}</div>
+      </section>
     </div>
   );
 }

@@ -23,7 +23,14 @@ export default function Chat({ messages, onSend, placeholder, top }: Props) {
   return (
     <aside className="chat">
       <header>STREAM CHAT</header>
-      <div className="msgs" ref={listRef}>
+      <div className="msgs" ref={listRef} aria-live="polite" aria-label="Stream messages">
+        {messages.length === 0 && (
+          <div className="chat-empty">
+            <span className="chat-empty-icon" aria-hidden="true">✳</span>
+            <strong>It's quiet in here</strong>
+            <span>Messages will show up here when the conversation starts.</span>
+          </div>
+        )}
         {messages.map((m, i) =>
           m.sys ? (
             <div className="msg sys" key={i}>
@@ -31,7 +38,7 @@ export default function Chat({ messages, onSend, placeholder, top }: Props) {
             </div>
           ) : (
             <div className="msg" key={i}>
-              <span className="u" style={{ color: m.host ? '#ff4d6d' : colorFor(m.user) }}>
+              <span className="u" style={{ color: m.host ? '#ff8395' : colorFor(m.user) }}>
                 {m.host ? '\u2605 ' : ''}
                 {m.user}
               </span>
@@ -58,9 +65,10 @@ export default function Chat({ messages, onSend, placeholder, top }: Props) {
             placeholder={placeholder}
             maxLength={300}
             autoComplete="off"
+            aria-label="Chat message"
           />
-          <button className="btn" type="submit">
-            Chat
+          <button className="btn" type="submit" disabled={!text.trim()}>
+            Send
           </button>
         </form>
       </div>

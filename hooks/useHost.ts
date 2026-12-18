@@ -3,15 +3,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DataConnection, MediaConnection, Peer } from 'peerjs';
 import type { ChatMessage, HostEvent, ViewerEvent } from '@/lib/types';
-import { PREFIX, mixAudio } from '@/lib/utils';
+import { PREFIX } from '@/lib/utils';
+import { Compositor, type SourceInfo, type SourceKind } from '@/lib/compositor';
 
-export type CaptureKind = 'screen' | 'cam';
+const SURFACE_LABELS: Record<string, string> = {
+  monitor: 'Screen',
+  window: 'Window',
+  browser: 'Tab',
+};
 
 export function useHost(name: string) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [viewers, setViewers] = useState(0);
   const [live, setLive] = useState(false);
   const [stream, setStream] = useState<MediaStream | null>(null);
+  const [sources, setSources] = useState<SourceInfo[]>([]);
+  const [mainId, setMainId] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [taken, setTaken] = useState(false);
 
@@ -20,9 +27,8 @@ export function useHost(name: string) {
   const callsRef = useRef(new Map<string, MediaConnection>());
   const lastMsgRef = useRef(new Map<string, number>());
   const histRef = useRef<ChatMessage[]>([]);
+  const compRef = useRef<Compositor | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const capturedRef = useRef<MediaStreamTrack[]>([]);
-  const mixCloseRef = useRef<(() => void) | null>(null);
   const liveRef = useRef(false);
 
   const addLocal = useCallback((m: ChatMessage) => {
@@ -62,15 +68,9 @@ export function useHost(name: string) {
   }, []);
 
   const stop = useCallback(() => {
-    capturedRef.current.forEach((t) => t.stop());
-    capturedRef.current = [];
-    streamRef.current?.getTracks().forEach((t) => t.stop());
-    streamRef.current = null;
-    mixCloseRef.current?.();
-    mixCloseRef.current = null;
     callsRef.current.forEach((c) => c.close());
     callsRef.current.clear();
-    setStream(null);
+    streamRef.current = null;
     if (liveRef.current) {
       relay({ t: 'end' });
       sys('Stream ended.');
@@ -79,46 +79,65 @@ export function useHost(name: string) {
     setLive(false);
   }, [relay, sys]);
 
-  const start = useCallback(
-    async (kind: CaptureKind, wantMic: boolean) => {
+  const ensureComp = useCallback(() => {
+    if (!compRef.current) {
+      const c = new Compositor((list, main) => {
+        setSources(list);
+        setMainId(main);
+      });
+      compRef.current = c;
+      setStream(c.stream);
+    }
+    return compRef.current;
+  }, []);
+
+  const addSource = useCallback(
+    async (kind: SourceKind) => {
       setError('');
       try {
-        const src =
-          kind === 'screen'
-            ? await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: true })
-            : await navigator.mediaDevices.getUserMedia({ video: { width: 1280, height: 720 }, audio: false });
-        const captured: MediaStreamTrack[] = [...src.getTracks()];
-        const audio: MediaStreamTrack[] = [...src.getAudioTracks()];
-        if (wantMic) {
-          try {
-            const mic = await navigator.mediaDevices.getUserMedia({ audio: true });
-            captured.push(...mic.getTracks());
-            audio.push(...mic.getAudioTracks());
-          } catch {}
+        const c = ensureComp();
+        let s: MediaStream;
+        let label: string;
+        if (kind === 'screen') {
+          s = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: true });
+          const surface = (s.getVideoTracks()[0]?.getSettings() as { displaySurface?: string }).displaySurface;
+          label = SURFACE_LABELS[surface ?? ''] ?? 'Screen';
+        } else if (kind === 'cam') {
+          s = await navigator.mediaDevices.getUserMedia({ video: { width: 1280, height: 720 }, audio: false });
+          label = 'Camera';
+        } else {
+          s = await navigator.mediaDevices.getUserMedia({
+            audio: { echoCancellation: true, noiseSuppression: true },
+          });
+          label = 'Microphone';
         }
-        const s = new MediaStream(src.getVideoTracks());
-        if (audio.length === 1) {
-          s.addTrack(audio[0]);
-        } else if (audio.length > 1) {
-          const mixed = mixAudio(audio);
-          mixCloseRef.current = mixed.close;
-          s.addTrack(mixed.track);
-        }
-        capturedRef.current = captured;
-        streamRef.current = s;
-        liveRef.current = true;
-        setStream(s);
-        setLive(true);
-        s.getVideoTracks()[0].addEventListener('ended', stop);
-        relay({ t: 'live' });
-        connsRef.current.forEach((c) => callViewer(c));
-        sys('You are live!');
+        await c.add(kind, s, label);
       } catch (e) {
-        setError('Could not start: ' + (e instanceof Error ? e.message : String(e)));
+        if (kind === 'screen' && e instanceof DOMException && e.name === 'NotAllowedError') return;
+        setError('Could not add source: ' + (e instanceof Error ? e.message : String(e)));
       }
     },
-    [callViewer, relay, stop, sys],
+    [ensureComp],
   );
+
+  const removeSource = useCallback((id: string) => compRef.current?.remove(id), []);
+  const setMain = useCallback((id: string) => compRef.current?.setMain(id), []);
+  const toggleMute = useCallback((id: string) => compRef.current?.toggleMute(id), []);
+
+  const goLive = useCallback(() => {
+    const c = compRef.current;
+    if (!c || !c.list().length) {
+      setError('Add at least one source first.');
+      return;
+    }
+    setError('');
+    streamRef.current = c.stream;
+    liveRef.current = true;
+    setLive(true);
+    relay({ t: 'live' });
+    connsRef.current.forEach((conn) => callViewer(conn));
+    sys('You are live!');
+  }, [callViewer, relay, sys]);
 
   const sendChat = useCallback(
     (text: string) => {
@@ -148,7 +167,7 @@ export function useHost(name: string) {
       const peer = new Peer(PREFIX + name);
       peerRef.current = peer;
 
-      peer.on('open', () => sys(`Channel "${name}" is ready. Waiting for you to go live.`));
+      peer.on('open', () => sys(`Channel "${name}" is ready. Add your sources, then go live.`));
 
       peer.on('error', (err) => {
         if (err.type === 'unavailable-id') {
@@ -209,6 +228,11 @@ export function useHost(name: string) {
       cancelled = true;
       clearTimeout(timer);
       stop();
+      compRef.current?.dispose();
+      compRef.current = null;
+      setStream(null);
+      setSources([]);
+      setMainId(null);
       peerRef.current?.destroy();
       peerRef.current = null;
       conns.clear();
@@ -216,5 +240,21 @@ export function useHost(name: string) {
     };
   }, [name, sys, push, updateCount, callViewer, stop]);
 
-  return { messages, viewers, live, stream, error, taken, start, stop, sendChat };
+  return {
+    messages,
+    viewers,
+    live,
+    stream,
+    sources,
+    mainId,
+    error,
+    taken,
+    addSource,
+    removeSource,
+    setMain,
+    toggleMute,
+    goLive,
+    stop,
+    sendChat,
+  };
 }

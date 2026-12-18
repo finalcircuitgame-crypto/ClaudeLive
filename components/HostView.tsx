@@ -6,9 +6,26 @@ import Chat from '@/components/Chat';
 import Player from '@/components/Player';
 import { useHost } from '@/hooks/useHost';
 
+const KIND_LABELS = { screen: 'DISPLAY', cam: 'CAMERA', mic: 'MIC' } as const;
+
 export default function HostView({ channel }: { channel: string }) {
-  const { messages, viewers, live, stream, error, taken, start, stop, sendChat } = useHost(channel);
-  const [mic, setMic] = useState(true);
+  const {
+    messages,
+    viewers,
+    live,
+    stream,
+    sources,
+    mainId,
+    error,
+    taken,
+    addSource,
+    removeSource,
+    setMain,
+    toggleMute,
+    goLive,
+    stop,
+    sendChat,
+  } = useHost(channel);
   const [link, setLink] = useState('');
   const [copied, setCopied] = useState(false);
 
@@ -34,14 +51,16 @@ export default function HostView({ channel }: { channel: string }) {
     );
   }
 
+  const hasMic = sources.some((s) => s.kind === 'mic');
+
   return (
     <div className="layout">
       <div className="stage">
         <Player stream={stream} muted>
-          {!live && (
+          {!stream && (
             <div className="overlay">
               <h3>You&apos;re not live yet</h3>
-              <p>Pick a source below to start broadcasting</p>
+              <p>Add your game and Discord below, then hit Go live</p>
             </div>
           )}
         </Player>
@@ -51,19 +70,58 @@ export default function HostView({ channel }: { channel: string }) {
           <span className="spacer" />
           <span className="viewers">&#9679; {viewers} watching</span>
         </div>
+
+        <div className="sources">
+          <div className="sources-head">
+            <strong>Sources</strong>
+            <span className="hint">The main source fills the stream, the rest become tiles in the corner.</span>
+          </div>
+          {sources.length === 0 && (
+            <p className="hint">
+              Add your game screen first, then your Discord window. Tick &quot;Share system audio&quot; in the picker on
+              one of them.
+            </p>
+          )}
+          {sources.map((s) => (
+            <div className="source" key={s.id}>
+              <span className="chip">{KIND_LABELS[s.kind]}</span>
+              <span className="sname">{s.label}</span>
+              <span className="spacer" />
+              {s.video && (
+                <button className={`mini${mainId === s.id ? ' on' : ''}`} onClick={() => setMain(s.id)}>
+                  {mainId === s.id ? 'Main' : 'Make main'}
+                </button>
+              )}
+              {s.audio && (
+                <button className="mini" onClick={() => toggleMute(s.id)}>
+                  {s.muted ? 'Unmute' : 'Mute'}
+                </button>
+              )}
+              <button className="mini danger" onClick={() => removeSource(s.id)}>
+                Remove
+              </button>
+            </div>
+          ))}
+          <div className="addrow">
+            <button className="btn ghost" onClick={() => addSource('screen')}>
+              + Screen / window
+            </button>
+            <button className="btn ghost" onClick={() => addSource('cam')}>
+              + Camera
+            </button>
+            <button className="btn ghost" disabled={hasMic} onClick={() => addSource('mic')}>
+              + Microphone
+            </button>
+          </div>
+        </div>
+
         <div className="controls">
-          <button className="btn" disabled={live} onClick={() => start('screen', mic)}>
-            Share screen
-          </button>
-          <button className="btn ghost" disabled={live} onClick={() => start('cam', mic)}>
-            Use camera
+          <button className="btn" disabled={live || sources.length === 0} onClick={goLive}>
+            Go live
           </button>
           <button className="btn danger" disabled={!live} onClick={stop}>
             End stream
           </button>
-          <label>
-            <input type="checkbox" checked={mic} onChange={(e) => setMic(e.target.checked)} /> Microphone
-          </label>
         </div>
         <div className="sharebox">
           <input type="text" readOnly value={link} onFocus={(e) => e.currentTarget.select()} />
@@ -71,7 +129,7 @@ export default function HostView({ channel }: { channel: string }) {
             {copied ? 'Copied' : 'Copy link'}
           </button>
         </div>
-        <div className="err" style={{ padding: '0 18px' }}>
+        <div className="err" style={{ padding: '0 18px 12px' }}>
           {error}
         </div>
       </div>

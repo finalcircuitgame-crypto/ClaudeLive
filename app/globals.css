@@ -63,6 +63,7 @@ input[type=text]:focus{border-color:var(--purple)}
 .mini.on{background:var(--purple)}
 .mini.danger{background:#4a1c1c;color:#ff9b9b}
 .addrow{display:flex;gap:8px;flex-wrap:wrap}
+.select{background:#2f2f35;color:var(--text);border:0;border-radius:6px;padding:9px 12px;font-weight:600;cursor:pointer}
 .notice{max-width:520px;margin:80px auto;padding:0 20px;text-align:center}
 .notice h2{margin:0 0 8px}
 .notice p{color:var(--dim);margin:0 0 20px}

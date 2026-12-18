@@ -4,7 +4,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DataConnection, MediaConnection, Peer } from 'peerjs';
 import type { ChatMessage, HostEvent, ViewerEvent } from '@/lib/types';
 import { PREFIX } from '@/lib/utils';
-import { Compositor, type SourceInfo, type SourceKind } from '@/lib/compositor';
+import { Compositor, QUALITIES, type QualityId, type SourceInfo, type SourceKind } from '@/lib/compositor';
+import { applyEncoding, withBitrate } from '@/lib/webrtc';
 
 const SURFACE_LABELS: Record<string, string> = {
   monitor: 'Screen',
@@ -21,6 +22,8 @@ export function useHost(name: string) {
   const [mainId, setMainId] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [taken, setTaken] = useState(false);
+  const [quality, setQualityState] = useState<QualityId>('1080p30');
+  const qualityRef = useRef<QualityId>('1080p30');
 
   const peerRef = useRef<Peer | null>(null);
   const connsRef = useRef(new Map<string, DataConnection>());
@@ -63,9 +66,14 @@ export function useHost(name: string) {
     const peer = peerRef.current;
     const s = streamRef.current;
     if (!peer || !s) return;
-    const call = peer.call(conn.peer, s);
+    const q = QUALITIES[qualityRef.current];
+    const call = peer.call(conn.peer, s, { sdpTransform: (sdp: string) => withBitrate(sdp, q.kbps) });
     callsRef.current.set(conn.peer, call);
     call.on('close', () => callsRef.current.delete(conn.peer));
+    const pc = call.peerConnection;
+    pc.addEventListener('connectionstatechange', () => {
+      if (pc.connectionState === 'connected') applyEncoding(pc, QUALITIES[qualityRef.current]);
+    });
   }, []);
 
   const stop = useCallback(() => {
@@ -82,10 +90,13 @@ export function useHost(name: string) {
 
   const ensureComp = useCallback(() => {
     if (!compRef.current) {
-      const c = new Compositor((list, main) => {
-        setSources(list);
-        setMainId(main);
-      });
+      const c = new Compositor(
+        (list, main) => {
+          setSources(list);
+          setMainId(main);
+        },
+        QUALITIES[qualityRef.current],
+      );
       compRef.current = c;
       setStream(c.stream);
     }
@@ -100,7 +111,10 @@ export function useHost(name: string) {
         let s: MediaStream;
         let label: string;
         if (kind === 'screen') {
-          s = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: true });
+          s = await navigator.mediaDevices.getDisplayMedia({
+            video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 60 } },
+            audio: true,
+          });
           const surface = (s.getVideoTracks()[0]?.getSettings() as { displaySurface?: string }).displaySurface;
           label = SURFACE_LABELS[surface ?? ''] ?? 'Screen';
         } else if (kind === 'cam') {
@@ -120,6 +134,13 @@ export function useHost(name: string) {
     },
     [ensureComp],
   );
+
+  const setQuality = useCallback((id: QualityId) => {
+    qualityRef.current = id;
+    setQualityState(id);
+    compRef.current?.setQuality(QUALITIES[id]);
+    callsRef.current.forEach((call) => applyEncoding(call.peerConnection, QUALITIES[id]));
+  }, []);
 
   const removeSource = useCallback((id: string) => compRef.current?.remove(id), []);
   const setMain = useCallback((id: string) => compRef.current?.setMain(id), []);
@@ -272,6 +293,8 @@ export function useHost(name: string) {
     mainId,
     error,
     taken,
+    quality,
+    setQuality,
     addSource,
     removeSource,
     setMain,

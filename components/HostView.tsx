@@ -5,6 +5,7 @@ import Link from 'next/link';
 import Chat from '@/components/Chat';
 import Player from '@/components/Player';
 import { useHost } from '@/hooks/useHost';
+import { QUALITIES, type QualityId } from '@/lib/compositor';
 
 const KIND_LABELS = { screen: 'DISPLAY', cam: 'CAMERA', mic: 'MIC' } as const;
 
@@ -18,6 +19,8 @@ export default function HostView({ channel }: { channel: string }) {
     mainId,
     error,
     taken,
+    quality,
+    setQuality,
     addSource,
     removeSource,
     setMain,
@@ -122,7 +125,22 @@ export default function HostView({ channel }: { channel: string }) {
           <button className="btn danger" disabled={!live} onClick={stop}>
             End stream
           </button>
+          <select
+            className="select"
+            value={quality}
+            onChange={(e) => setQuality(e.target.value as QualityId)}
+            aria-label="Stream quality"
+          >
+            {(Object.keys(QUALITIES) as QualityId[]).map((id) => (
+              <option key={id} value={id}>
+                {QUALITIES[id].label}
+              </option>
+            ))}
+          </select>
         </div>
+        <p className="hint" style={{ padding: '0 18px' }}>
+          Each viewer pulls this bitrate from your upload, so drop to 720p if your internet can&apos;t keep up.
+        </p>
         <div className="sharebox">
           <input type="text" readOnly value={link} onFocus={(e) => e.currentTarget.select()} />
           <button className="btn ghost" onClick={copy}>

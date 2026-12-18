@@ -9,6 +9,22 @@ export type SourceInfo = {
   muted: boolean;
 };
 
+export type QualityId = '720p30' | '1080p30' | '1080p60';
+
+export type QualityPreset = {
+  label: string;
+  w: number;
+  h: number;
+  fps: number;
+  kbps: number;
+};
+
+export const QUALITIES: Record<QualityId, QualityPreset> = {
+  '720p30': { label: '720p 30fps (3 Mbps)', w: 1280, h: 720, fps: 30, kbps: 3000 },
+  '1080p30': { label: '1080p 30fps (6 Mbps)', w: 1920, h: 1080, fps: 30, kbps: 6000 },
+  '1080p60': { label: '1080p 60fps (9 Mbps)', w: 1920, h: 1080, fps: 60, kbps: 9000 },
+};
+
 type Internal = SourceInfo & {
   stream: MediaStream;
   el: HTMLVideoElement | null;
@@ -18,12 +34,8 @@ type Internal = SourceInfo & {
 
 type Listener = (sources: SourceInfo[], mainId: string | null) => void;
 
-const W = 1280;
-const H = 720;
-const FPS = 30;
-const TILE_W = 288;
-const TILE_H = 162;
-const GAP = 12;
+const WORKER_SRC =
+  'let t;onmessage=e=>{clearInterval(t);t=setInterval(()=>postMessage(0),e.data)}';
 
 export class Compositor {
   readonly stream: MediaStream;
@@ -37,22 +49,39 @@ export class Compositor {
   private workerUrl: string;
   private seq = 0;
   private disposed = false;
+  private W: number;
+  private H: number;
 
-  constructor(private onChange: Listener) {
-    this.canvas.width = W;
-    this.canvas.height = H;
+  constructor(
+    private onChange: Listener,
+    quality: QualityPreset,
+  ) {
+    this.W = quality.w;
+    this.H = quality.h;
+    this.canvas.width = this.W;
+    this.canvas.height = this.H;
     const g = this.canvas.getContext('2d');
     if (!g) throw new Error('Canvas is not supported in this browser');
     this.g = g;
     this.dest = this.audioCtx.createMediaStreamDestination();
-    const video = this.canvas.captureStream(FPS).getVideoTracks();
+    const video = this.canvas.captureStream().getVideoTracks();
+    video.forEach((t) => {
+      (t as MediaStreamTrack & { contentHint?: string }).contentHint = 'motion';
+    });
     this.stream = new MediaStream([...video, ...this.dest.stream.getAudioTracks()]);
-    this.workerUrl = URL.createObjectURL(
-      new Blob([`setInterval(()=>postMessage(0),${Math.round(1000 / FPS)})`], { type: 'text/javascript' }),
-    );
+    this.workerUrl = URL.createObjectURL(new Blob([WORKER_SRC], { type: 'text/javascript' }));
     this.worker = new Worker(this.workerUrl);
     this.worker.onmessage = () => this.draw();
+    this.worker.postMessage(Math.round(1000 / quality.fps));
     this.draw();
+  }
+
+  setQuality(q: QualityPreset) {
+    this.W = q.w;
+    this.H = q.h;
+    this.canvas.width = q.w;
+    this.canvas.height = q.h;
+    this.worker.postMessage(Math.round(1000 / q.fps));
   }
 
   list(): SourceInfo[] {
@@ -159,19 +188,24 @@ export class Compositor {
     const scale = Math.min(w / vw, h / vh);
     const dw = vw * scale;
     const dh = vh * scale;
+    this.g.imageSmoothingEnabled = true;
+    this.g.imageSmoothingQuality = 'high';
     this.g.drawImage(el, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
   }
 
   private draw() {
     if (this.disposed) return;
     const g = this.g;
+    const W = this.W;
+    const H = this.H;
+    const k = H / 720;
     g.fillStyle = '#000';
     g.fillRect(0, 0, W, H);
 
     const vids = [...this.sources.values()].filter((s) => s.video && s.el);
     if (!vids.length) {
       g.fillStyle = '#adadb8';
-      g.font = '28px system-ui, sans-serif';
+      g.font = `${Math.round(28 * k)}px system-ui, sans-serif`;
       g.textAlign = 'center';
       g.fillText('Add a source to start', W / 2, H / 2);
       return;
@@ -180,21 +214,24 @@ export class Compositor {
     const main = vids.find((s) => s.id === this.mainId) ?? vids[0];
     this.contain(main.el as HTMLVideoElement, 0, 0, W, H);
 
+    const tw = Math.round(288 * k);
+    const th = Math.round(162 * k);
+    const gap = Math.round(12 * k);
     const others = vids.filter((s) => s !== main).slice(0, 3);
     others.forEach((s, i) => {
-      const x = W - TILE_W - GAP;
-      const y = H - GAP - (i + 1) * TILE_H - i * GAP;
+      const x = W - tw - gap;
+      const y = H - gap - (i + 1) * th - i * gap;
       g.save();
       g.beginPath();
-      g.roundRect(x, y, TILE_W, TILE_H, 10);
+      g.roundRect(x, y, tw, th, 10 * k);
       g.clip();
       g.fillStyle = '#18181b';
-      g.fillRect(x, y, TILE_W, TILE_H);
-      this.contain(s.el as HTMLVideoElement, x, y, TILE_W, TILE_H);
+      g.fillRect(x, y, tw, th);
+      this.contain(s.el as HTMLVideoElement, x, y, tw, th);
       g.restore();
       g.beginPath();
-      g.roundRect(x, y, TILE_W, TILE_H, 10);
-      g.lineWidth = 3;
+      g.roundRect(x, y, tw, th, 10 * k);
+      g.lineWidth = 3 * k;
       g.strokeStyle = '#9147ff';
       g.stroke();
     });

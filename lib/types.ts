@@ -12,6 +12,6 @@ export type HostEvent =
   | { t: 'live' }
   | { t: 'end' };
 
-export type ViewerEvent = { t: 'chat'; user: string; text: string };
+export type ViewerEvent = { t: 'chat'; user: string; text: string } | { t: 'ping' };
 
 export type ViewerStatus = 'connecting' | 'connected' | 'offline' | 'live';

@@ -26,6 +26,7 @@ export function useHost(name: string) {
   const connsRef = useRef(new Map<string, DataConnection>());
   const callsRef = useRef(new Map<string, MediaConnection>());
   const lastMsgRef = useRef(new Map<string, number>());
+  const lastSeenRef = useRef(new Map<string, number>());
   const histRef = useRef<ChatMessage[]>([]);
   const compRef = useRef<Compositor | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -192,6 +193,7 @@ export function useHost(name: string) {
       peer.on('connection', (conn) => {
         conn.on('open', () => {
           conns.set(conn.peer, conn);
+          lastSeenRef.current.set(conn.peer, Date.now());
           const hello: HostEvent = { t: 'hist', msgs: histRef.current, live: liveRef.current };
           conn.send(hello);
           updateCount();
@@ -200,8 +202,10 @@ export function useHost(name: string) {
 
         conn.on('data', (raw) => {
           const d = raw as ViewerEvent;
-          if (!d || d.t !== 'chat') return;
+          if (!d) return;
           const now = Date.now();
+          lastSeenRef.current.set(conn.peer, now);
+          if (d.t !== 'chat') return;
           if (now - (lastMsgRef.current.get(conn.peer) ?? 0) < 700) return;
           lastMsgRef.current.set(conn.peer, now);
           const text = String(d.text ?? '').trim().slice(0, 300);
@@ -215,6 +219,7 @@ export function useHost(name: string) {
           calls.get(conn.peer)?.close();
           calls.delete(conn.peer);
           lastMsgRef.current.delete(conn.peer);
+          lastSeenRef.current.delete(conn.peer);
           updateCount();
         };
         conn.on('close', drop);
@@ -224,9 +229,27 @@ export function useHost(name: string) {
 
     init();
 
+    const sweep = setInterval(() => {
+      const now = Date.now();
+      let changed = false;
+      [...conns.values()].forEach((c) => {
+        const seen = lastSeenRef.current.get(c.peer) ?? now;
+        if (now - seen > 15000) {
+          c.close();
+          conns.delete(c.peer);
+          calls.get(c.peer)?.close();
+          calls.delete(c.peer);
+          lastSeenRef.current.delete(c.peer);
+          changed = true;
+        }
+      });
+      if (changed) updateCount();
+    }, 5000);
+
     return () => {
       cancelled = true;
       clearTimeout(timer);
+      clearInterval(sweep);
       stop();
       compRef.current?.dispose();
       compRef.current = null;

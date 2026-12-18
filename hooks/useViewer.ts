@@ -41,6 +41,7 @@ export function useViewer(name: string) {
       function connect() {
         if (closed || p.destroyed || !p.open) return;
         if (connRef.current?.open) return;
+        connRef.current?.close();
         const conn = p.connect(PREFIX + name, { reliable: true });
         connRef.current = conn;
 
@@ -104,9 +105,25 @@ export function useViewer(name: string) {
 
     init();
 
+    const ping = setInterval(() => {
+      const c = connRef.current;
+      if (c?.open) {
+        const e: ViewerEvent = { t: 'ping' };
+        c.send(e);
+      }
+    }, 5000);
+
+    const bye = () => {
+      connRef.current?.close();
+      peer?.destroy();
+    };
+    window.addEventListener('pagehide', bye);
+
     return () => {
       closed = true;
       clearTimeout(timer);
+      clearInterval(ping);
+      window.removeEventListener('pagehide', bye);
       peer?.destroy();
       connRef.current = null;
     };

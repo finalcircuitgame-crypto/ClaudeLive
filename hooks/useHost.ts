@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DataConnection, MediaConnection, Peer } from 'peerjs';
 import type { ChatMessage, HostEvent, ViewerEvent } from '@/lib/types';
 import { PREFIX } from '@/lib/utils';
+import { createTicker } from '@/lib/ticker';
 import { Compositor, QUALITIES, type QualityId, type SourceInfo, type SourceKind } from '@/lib/compositor';
 import { applyEncoding, withBitrate } from '@/lib/webrtc';
 
@@ -245,17 +246,20 @@ export function useHost(name: string) {
         };
         conn.on('close', drop);
         conn.on('error', drop);
+        conn.on('iceStateChanged', (state) => {
+          if (state === 'failed' || state === 'closed') drop();
+        });
       });
     };
 
     init();
 
-    const sweep = setInterval(() => {
+    const stopSweep = createTicker(5000, () => {
       const now = Date.now();
       let changed = false;
       [...conns.values()].forEach((c) => {
         const seen = lastSeenRef.current.get(c.peer) ?? now;
-        if (now - seen > 15000) {
+        if (now - seen > 45000) {
           c.close();
           conns.delete(c.peer);
           calls.get(c.peer)?.close();
@@ -265,12 +269,12 @@ export function useHost(name: string) {
         }
       });
       if (changed) updateCount();
-    }, 5000);
+    });
 
     return () => {
       cancelled = true;
       clearTimeout(timer);
-      clearInterval(sweep);
+      stopSweep();
       stop();
       compRef.current?.dispose();
       compRef.current = null;

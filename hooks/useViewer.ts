@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DataConnection, Peer } from 'peerjs';
 import type { ChatMessage, HostEvent, ViewerEvent, ViewerStatus } from '@/lib/types';
 import { PREFIX } from '@/lib/utils';
+import { createTicker } from '@/lib/ticker';
 
 export function useViewer(name: string) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -105,13 +106,13 @@ export function useViewer(name: string) {
 
     init();
 
-    const ping = setInterval(() => {
+    const stopPing = createTicker(5000, () => {
       const c = connRef.current;
       if (c?.open) {
         const e: ViewerEvent = { t: 'ping' };
         c.send(e);
       }
-    }, 5000);
+    });
 
     const bye = () => {
       connRef.current?.close();
@@ -122,7 +123,7 @@ export function useViewer(name: string) {
     return () => {
       closed = true;
       clearTimeout(timer);
-      clearInterval(ping);
+      stopPing();
       window.removeEventListener('pagehide', bye);
       peer?.destroy();
       connRef.current = null;
